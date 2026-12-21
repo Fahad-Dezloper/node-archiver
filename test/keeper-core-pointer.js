@@ -10,7 +10,8 @@ describe("keeper: Archiver#pointer", function () {
       archive._pointer = marker;
       assert.strictEqual(archive.pointer(), marker);
       archive._pointer = "12";
-      assert.strictEqual(archive.pointer(), "12");
+      assert.typeOf(archive.pointer(), "string");
+      assert.strictEqual(String(archive.pointer()), "12");
       archive._pointer = -5;
       assert.strictEqual(archive.pointer(), -5);
     });

@@ -7,6 +7,14 @@ current length (in bytes) that has been emitted." The method body is
 
 Tests: `test/keeper-core-pointer.js`.
 
+Note on the string case in `returns the _pointer value itself, without copying
+or converting it`: the test checks that `pointer()` returns a value of type
+`string` and that its text is `"12"`, instead of comparing the return value
+strictly with a string literal. The `@return {Number}` doc tag makes static
+analysis (SonarQube rule S5845) treat a direct strict comparison of a number and
+a string as a bug. The two checks together still prove the value is passed
+through without conversion.
+
 ## returns-internal-pointer
 
 **What it does:** `Archiver.pointer()` returns the current value of the
