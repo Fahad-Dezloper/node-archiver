@@ -26,9 +26,11 @@ jobs:
         with:
           node-version: 20.x
       - name: npm ci
-        run: npm ci
+        run: npm ci --ignore-scripts
+      - name: Install c8
+        run: npm install --global --ignore-scripts c8@12.0.0
       - name: Test with coverage
-        run: npx --yes c8@12.0.0 --reporter=lcov --reporter=text npm test
+        run: c8 --reporter=lcov --reporter=text npm test
         env:
           CI: true
       - name: SonarQube Cloud scan
