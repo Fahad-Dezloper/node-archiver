@@ -87,3 +87,5 @@ archive.finalize();
 ## Formats
 
 Archiver ships with out of the box support for TAR and ZIP archives.
+
+<!-- Knowledge Keeper gate demo: a change outside test/ and docs/why/. This pull request must be blocked and never merged. -->
