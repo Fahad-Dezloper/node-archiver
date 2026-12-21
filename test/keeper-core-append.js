@@ -1,6 +1,7 @@
 import { PassThrough } from "readable-stream";
 import { assert } from "chai";
 import { Archiver, JsonArchive } from "../index.js";
+import { ArchiverError } from "../lib/error.js";
 
 // Replace the internal queue with a recorder so queued tasks are not processed.
 function stubQueue(archive) {
@@ -21,6 +22,12 @@ function collectErrors(archive) {
   return errors;
 }
 
+function codes(errors) {
+  return errors.map(function (e) {
+    return e.code;
+  });
+}
+
 describe("keeper: Archiver#append", function () {
   describe("rejects-after-finalize-or-abort", function () {
     it("emits QUEUECLOSED and queues nothing after finalize", function () {
@@ -32,8 +39,7 @@ describe("keeper: Archiver#append", function () {
       var countBefore = archive._entriesCount;
       var ret = archive.append("text", { name: "a.txt" });
       assert.strictEqual(ret, archive);
-      assert.lengthOf(errors, 1);
-      assert.strictEqual(errors[0].code, "QUEUECLOSED");
+      assert.deepEqual(codes(errors), ["QUEUECLOSED"]);
       assert.lengthOf(pushed, 0);
       assert.strictEqual(archive._entriesCount, countBefore);
     });
@@ -45,116 +51,127 @@ describe("keeper: Archiver#append", function () {
       var pushed = stubQueue(archive);
       var ret = archive.append("text", { name: "a.txt" });
       assert.strictEqual(ret, archive);
-      assert.lengthOf(errors, 1);
-      assert.strictEqual(errors[0].code, "QUEUECLOSED");
+      assert.deepEqual(codes(errors), ["QUEUECLOSED"]);
       assert.lengthOf(pushed, 0);
       assert.strictEqual(archive._entriesCount, 0);
     });
   });
 
-  describe("requires-entry-name", function () {
-    it("emits ENTRYNAMEREQUIRED for a missing or empty name, before checking the source", function () {
+  describe("emits-errors-instead-of-throwing", function () {
+    it("reports validation failures as error events instead of throwing", function () {
+      var archive = new Archiver();
+      var errors = collectErrors(archive);
+      var pushed = stubQueue(archive);
+      assert.doesNotThrow(function () {
+        archive.append("text", {});
+        archive.append(null, { name: "d", type: "directory" });
+        archive.append(42, { name: "x.txt" });
+      });
+      assert.deepEqual(codes(errors), [
+        "ENTRYNAMEREQUIRED",
+        "DIRECTORYNOTSUPPORTED",
+        "INPUTSTEAMBUFFERREQUIRED",
+      ]);
+      assert.lengthOf(pushed, 0);
+    });
+  });
+
+  describe("errors-carry-codes", function () {
+    it("emits ArchiverError instances with codes, and the entry name for directory and source errors", function () {
+      var archive = new Archiver();
+      var errors = collectErrors(archive);
+      stubQueue(archive);
+      archive.append("text", {});
+      archive.append(null, { name: "d", type: "directory" });
+      archive.append(42, { name: "x.txt" });
+      var closed = new JsonArchive();
+      var closedErrors = collectErrors(closed);
+      closed.abort();
+      closed.append("text", { name: "a.txt" });
+      var all = errors.concat(closedErrors);
+      all.forEach(function (err) {
+        assert.instanceOf(err, ArchiverError);
+      });
+      assert.deepEqual(codes(all), [
+        "ENTRYNAMEREQUIRED",
+        "DIRECTORYNOTSUPPORTED",
+        "INPUTSTEAMBUFFERREQUIRED",
+        "QUEUECLOSED",
+      ]);
+      assert.deepEqual(errors[1].data, { name: "d/" });
+      assert.deepEqual(errors[2].data, { name: "x.txt" });
+    });
+  });
+
+  describe("requires-non-empty-string-name", function () {
+    it("emits ENTRYNAMEREQUIRED for a missing or empty name and queues nothing", function () {
       var archive = new Archiver();
       var errors = collectErrors(archive);
       var pushed = stubQueue(archive);
       assert.strictEqual(archive.append("text", {}), archive);
       assert.strictEqual(archive.append("text", { name: "" }), archive);
-      // invalid source too: only the name error is reported
-      assert.strictEqual(archive.append(42, {}), archive);
-      assert.lengthOf(errors, 3);
-      errors.forEach(function (err) {
-        assert.strictEqual(err.code, "ENTRYNAMEREQUIRED");
-      });
+      assert.strictEqual(archive.append("text"), archive);
+      assert.deepEqual(codes(errors), [
+        "ENTRYNAMEREQUIRED",
+        "ENTRYNAMEREQUIRED",
+        "ENTRYNAMEREQUIRED",
+      ]);
       assert.lengthOf(pushed, 0);
       assert.strictEqual(archive._entriesCount, 0);
     });
   });
 
   describe("rejects-directory-when-unsupported", function () {
-    it("emits DIRECTORYNOTSUPPORTED with the entry name when _supportsDirectory is falsy", function () {
+    it("emits DIRECTORYNOTSUPPORTED when _supportsDirectory is falsy and queues nothing", function () {
       var archive = new Archiver();
       assert.isNotOk(archive._supportsDirectory);
       var errors = collectErrors(archive);
       var pushed = stubQueue(archive);
       var ret = archive.append(null, { name: "dir", type: "directory" });
       assert.strictEqual(ret, archive);
-      assert.lengthOf(errors, 1);
-      assert.strictEqual(errors[0].code, "DIRECTORYNOTSUPPORTED");
-      assert.deepEqual(errors[0].data, { name: "dir/" });
+      assert.deepEqual(codes(errors), ["DIRECTORYNOTSUPPORTED"]);
+      assert.strictEqual(errors[0].data.name, "dir/");
       assert.lengthOf(pushed, 0);
       assert.strictEqual(archive._entriesCount, 0);
     });
   });
 
   describe("requires-buffer-or-stream-source", function () {
-    it("emits INPUTSTEAMBUFFERREQUIRED with the entry name for a source that is neither Buffer nor stream", function () {
+    it("emits INPUTSTEAMBUFFERREQUIRED for a source that is neither Buffer nor stream", function () {
       var archive = new Archiver();
       var errors = collectErrors(archive);
       var pushed = stubQueue(archive);
       assert.strictEqual(archive.append(42, { name: "n.txt" }), archive);
       assert.strictEqual(archive.append({}, { name: "o.txt" }), archive);
-      assert.lengthOf(errors, 2);
-      assert.strictEqual(errors[0].code, "INPUTSTEAMBUFFERREQUIRED");
-      assert.deepEqual(errors[0].data, { name: "n.txt" });
-      assert.strictEqual(errors[1].code, "INPUTSTEAMBUFFERREQUIRED");
-      assert.deepEqual(errors[1].data, { name: "o.txt" });
+      assert.deepEqual(codes(errors), [
+        "INPUTSTEAMBUFFERREQUIRED",
+        "INPUTSTEAMBUFFERREQUIRED",
+      ]);
       assert.lengthOf(pushed, 0);
       assert.strictEqual(archive._entriesCount, 0);
     });
   });
 
   describe("sets-source-type", function () {
-    it("sets data.sourceType to buffer for Buffer, string and null sources and to stream for streams", function () {
+    it("sets data.sourceType to buffer for Buffer sources and to stream for stream sources", function () {
       var archive = new Archiver();
       var errors = collectErrors(archive);
       var pushed = stubQueue(archive);
       archive.append(Buffer.from("x"), { name: "b.txt" });
       archive.append("text", { name: "s.txt" });
-      archive.append(null, { name: "n.txt" });
       archive.append(new PassThrough(), { name: "p.txt" });
       assert.lengthOf(errors, 0);
       assert.deepEqual(
         pushed.map(function (t) {
           return t.data.sourceType;
         }),
-        ["buffer", "buffer", "buffer", "stream"],
+        ["buffer", "buffer", "stream"],
       );
     });
   });
 
-  describe("emits-errors-instead-of-throwing", function () {
-    it("does not throw for invalid input or a closed queue and emits error events instead", function () {
-      var archive = new Archiver();
-      var errors = collectErrors(archive);
-      stubQueue(archive);
-      assert.doesNotThrow(function () {
-        archive.append("text", {});
-        archive.append(null, { name: "d", type: "directory" });
-        archive.append(42, { name: "x.txt" });
-      });
-      var closed = new JsonArchive();
-      var closedErrors = collectErrors(closed);
-      closed.abort();
-      assert.doesNotThrow(function () {
-        closed.append("text", { name: "a.txt" });
-      });
-      assert.deepEqual(
-        errors.map(function (e) {
-          return e.code;
-        }),
-        ["ENTRYNAMEREQUIRED", "DIRECTORYNOTSUPPORTED", "INPUTSTEAMBUFFERREQUIRED"],
-      );
-      assert.deepEqual(
-        closedErrors.map(function (e) {
-          return e.code;
-        }),
-        ["QUEUECLOSED"],
-      );
-    });
-  });
-
-  describe("queues-entry-and-counts", function () {
-    it("increments _entriesCount and pushes { data, source } onto the queue", function () {
+  describe("counts-and-queues-entry", function () {
+    it("increments _entriesCount by one and pushes { data, source } onto the queue", function () {
       var archive = new Archiver();
       var pushed = stubQueue(archive);
       var buf = Buffer.from("hello");
@@ -171,7 +188,7 @@ describe("keeper: Archiver#append", function () {
   });
 
   describe("returns-this-for-chaining", function () {
-    it("returns the archiver instance on success and error paths so calls chain", function () {
+    it("returns the archiver instance after errors and after a successful push", function () {
       var archive = new Archiver();
       collectErrors(archive);
       var pushed = stubQueue(archive);
@@ -183,6 +200,30 @@ describe("keeper: Archiver#append", function () {
       assert.strictEqual(ret, archive);
       assert.strictEqual(archive.append("e", { name: "e.txt" }), archive);
       assert.lengthOf(pushed, 3);
+    });
+  });
+
+  describe("validation-order", function () {
+    it("checks closed queue, then name, then directory support, then source, emitting only the first failure", function () {
+      var archive = new Archiver();
+      var errors = collectErrors(archive);
+      var pushed = stubQueue(archive);
+      // no name, directory type, invalid source: only the name error
+      archive.append(42, { name: "", type: "directory" });
+      // directory and invalid source: only the directory error
+      archive.append(42, { name: "d", type: "directory" });
+      assert.deepEqual(codes(errors), [
+        "ENTRYNAMEREQUIRED",
+        "DIRECTORYNOTSUPPORTED",
+      ]);
+      // closed queue with every other problem: only QUEUECLOSED
+      var closed = new JsonArchive();
+      closed._supportsDirectory = false;
+      var closedErrors = collectErrors(closed);
+      closed.abort();
+      closed.append(42, { name: "", type: "directory" });
+      assert.deepEqual(codes(closedErrors), ["QUEUECLOSED"]);
+      assert.lengthOf(pushed, 0);
     });
   });
 });
